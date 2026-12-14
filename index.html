@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Collar de mi perro</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700&display=swap">
+<style>
+:root{--fondo:#ffe9c7;--caja:#fffaf1;--tinta:#4a2c1d;--suave:#8a6450;--collar:#d93a4a;--placa:#ffc43d;--huella:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='90' fill='%23b9773f' fill-opacity='.16'%3E%3Cg transform='rotate(-20 30 30)'%3E%3Cellipse cx='30' cy='36' rx='11' ry='9'/%3E%3Ccircle cx='16' cy='25' r='5'/%3E%3Ccircle cx='25' cy='17' r='5'/%3E%3Ccircle cx='37' cy='17' r='5'/%3E%3Ccircle cx='45' cy='26' r='5'/%3E%3C/g%3E%3C/svg%3E")}
+@media(prefers-color-scheme:dark){:root{--fondo:#2b1b13;--caja:#3d281d;--tinta:#fff1dc;--suave:#d4b49c}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--fondo) var(--huella);color:var(--tinta);font:500 16px/1.4 "Baloo 2",system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:16px;display:grid;gap:14px}
+header{text-align:center}
+h1{margin:0;font-size:1.8rem}
+p{margin:0}
+.suave{color:var(--suave)}
+.collar{height:18px;background:var(--collar);border-radius:9px;position:relative;margin:8px 0}
+#mapa{height:50vh;min-height:300px;border:6px solid var(--collar);border-radius:32px;z-index:0}
+.cara{font-size:34px;line-height:44px;width:48px;height:48px;text-align:center;background:var(--placa);border:3px solid #4a2c1d;border-radius:50%}
+#lugar{font-size:1.25rem;font-weight:700}
+.caja{background:var(--caja);border-radius:28px;padding:16px;border:3px solid var(--placa)}
+button,a.boton,input{font:inherit;border-radius:999px;padding:12px 18px;border:3px solid var(--tinta)}
+button,a.boton{cursor:pointer;background:var(--caja);color:var(--tinta);text-align:center;text-decoration:none;font-weight:700}
+#luz{background:var(--placa);color:#4a2c1d;font-size:1.3rem;padding:18px;box-shadow:0 6px 0 #4a2c1d}
+#luz::before{content:"🐾 "}
+#luz.on{background:var(--collar);color:#fff}
+.ejes{display:flex;justify-content:space-between;margin-top:6px}
+#login{display:grid;gap:8px}
+input{width:100%;background:var(--caja);color:var(--tinta)}
+.perrote{text-align:center}
+.globo{display:inline-block;background:var(--caja);border:3px solid var(--tinta);border-radius:30px;padding:8px 24px;font-size:1.5rem;font-weight:700}
+.perrote span{display:block;font-size:120px;line-height:1.2}
+#zona{position:relative}
+#cargando{position:absolute;inset:6px;z-index:1;border-radius:26px;background:var(--caja);display:grid;place-content:center;text-align:center;font-weight:700}
+#cargando span{font-size:56px;animation:gira 1.4s linear infinite}
+@keyframes gira{to{transform:rotate(360deg)}}
+button:disabled{opacity:.45;cursor:not-allowed}
+#buscar{font-size:1.3rem;padding:16px;background:var(--collar);color:#fff}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>¿Dónde anda mi perrito?</h1>
+    <p class="suave" id="estado"></p>
+  </header>
+  <div class="collar"></div>
+
+  <div class="perrote" id="tranqui">
+    <p class="globo">¡Estoy bien!</p>
+    <span aria-hidden="true">🐶</span>
+  </div>
+  <button id="buscar">Buscar</button>
+  <div id="zona" hidden>
+    <div id="mapa"></div>
+    <div id="cargando"><span aria-hidden="true">🐾</span><p>Esperando datos…</p></div>
+  </div>
+
+  <section class="caja info" hidden>
+    <p id="lugar"></p>
+    <p class="suave" id="hora"></p>
+    <p class="suave" id="coords"></p>
+  </section>
+
+  <a class="boton" hidden id="ir" target="_blank" rel="noopener">Cómo llegar</a>
+  <button id="luz" disabled>Prender luz y sonido</button>
+
+  <section class="caja info" hidden>
+    <p><strong> Tu perrito está:</strong> <span id="actividad">sin datos</span></p>
+    <div class="ejes suave"><span id="ax">X: –</span><span id="ay">Y: –</span><span id="az">Z: –</span></div>
+  </section>
+
+  <section class="caja" id="login">
+    <p><strong>Conecta el collar</strong></p>
+    <input id="usuario" placeholder="Usuario de EMQX" aria-label="Usuario de EMQX" autocomplete="username">
+    <input id="pass" type="password" placeholder="Contraseña" aria-label="Contraseña" autocomplete="current-password">
+    <button id="conectar">Conectar</button>
+  </section>
+  <button id="salir" hidden>Cerrar sesión</button>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+// CAMBIA ESTO por los datos de tu EMQX
+const BROKER = "wss://x79471d2.aka.us-east-1.emqxsl.com:8084/mqtt";
+const TEMA_DATOS = "collar/datos";
+const TEMA_ORDEN = "collar/cmd";
+// PEGA AQUÍ tu token gratis de my.unwiredlabs.com (para ubicar por antena)
+const TOKEN_ANTENAS = "pk.2f1de0a73ae978b844fcfa35882e98b6";
+
+const mapa = L.map("mapa").setView([23.6, -102.5], 4);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "© OpenStreetMap"
+}).addTo(mapa);
+const perro = L.marker([19.4326, -99.1332], {
+  icon: L.divIcon({ className: "", html: '<div class="cara">🐶</div>', iconSize: [48, 48], iconAnchor: [24, 24] })
+});
+
+let buscando = false, cliente = null, sonando = false;
+let ultimaBusqueda = 0, ultimoPunto = null;
+let circulo = null, turno = 0;
+const antenas = {};  // antenas ya consultadas, para no gastar el límite diario
+
+// Convierte los datos de la antena en coordenadas aproximadas
+async function ubicarPorAntena(d) {
+  const clave = [d.mcc, d.mnc, d.tac, d.cid].join("-");
+  if (antenas[clave]) return antenas[clave];
+  if (!TOKEN_ANTENAS) throw new Error("Falta poner el token de antenas en la página.");
+  const r = await fetch("https://us1.unwiredlabs.com/v2/process", {
+    method: "POST",
+    body: JSON.stringify({
+      token: TOKEN_ANTENAS, radio: "lte", mcc: d.mcc, mnc: d.mnc,
+      cells: [{ lac: d.tac, cid: d.cid }]
+    })
+  });
+  const j = await r.json();
+  antenas[clave] = j.status === "ok"
+    ? { lat: j.lat, lon: j.lon, radio: j.accuracy }
+    : { error: "No se pudo ubicar la antena: " + (j.message || "sin detalle") };
+  return antenas[clave];
+}
+
+// Convierte las coordenadas en calle y colonia
+async function buscarDireccion(lat, lon) {
+  const ahora = Date.now();
+  if (ahora - ultimaBusqueda < 10000) return;
+  if (ultimoPunto && mapa.distance(ultimoPunto, [lat, lon]) < 30) return;
+  ultimaBusqueda = ahora;
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=es&lat=${lat}&lon=${lon}`);
+    const d = await r.json();
+    const a = d.address || {};
+    const partes = [a.road, a.neighbourhood || a.suburb, a.city || a.town || a.village].filter(Boolean);
+    $("lugar").textContent = partes.length ? "Cerca de " + partes.join(", ") : d.display_name;
+    ultimoPunto = [lat, lon];
+  } catch {
+    $("lugar").textContent = "No pude buscar la calle; mira el mapa";
+  }
+}
+
+function quitarCirculo() {
+  if (circulo) circulo.remove();
+  circulo = null;
+}
+
+// radio = 0 es GPS; mayor que 0 es posición aproximada por antena
+function pintarPosicion(lat, lon, guardado, radio) {
+  $("cargando").hidden = true;
+  document.querySelectorAll(".info").forEach(e => e.hidden = false);
+  $("ir").hidden = false;
+  perro.setLatLng([lat, lon]).addTo(mapa);
+  quitarCirculo();
+  $("coords").textContent = lat.toFixed(5) + ", " + lon.toFixed(5);
+  $("ir").href = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`;
+  const reloj = new Date().toLocaleTimeString("es-MX");
+
+  if (radio > 0) {
+    circulo = L.circle([lat, lon], { radius: radio, color: "#d93a4a" }).addTo(mapa);
+    mapa.fitBounds(circulo.getBounds());
+    $("lugar").textContent = "Zona aproximada (por antena)";
+    $("hora").textContent = `Margen de unos ${Math.round(radio)} m. Recibido a las ${reloj}`;
+    ultimoPunto = null; ultimaBusqueda = 0;
+  } else {
+    mapa.setView([lat, lon], Math.max(mapa.getZoom(), 17));
+    $("hora").textContent = guardado
+      ? "Última posición guardada (puede ser vieja)"
+      : "GPS. Recibido a las " + reloj;
+    buscarDireccion(lat, lon);
+  }
+}
+
+async function mostrar(d, guardado) {
+  const miTurno = ++turno;
+
+  const v = [d.ax, d.ay, d.az].map(Number);
+  if (v.every(Number.isFinite)) {
+    ["ax", "ay", "az"].forEach((k, i) => $(k).textContent = k[1].toUpperCase() + ": " + v[i].toFixed(1));
+    const fuerza = Math.abs(Math.hypot(...v) - 9.8);
+    $("actividad").textContent = fuerza < 0.8 ? "quieto" : fuerza < 4 ? "caminando" : "corriendo o brincando";
+  }
+
+  const lat = Number(d.lat), lon = Number(d.lon);
+  // 0,0 significa que el GPS aún no tiene señal
+  if (d.lat != null && d.lon != null && Number.isFinite(lat) && Number.isFinite(lon) && (lat || lon)) {
+    pintarPosicion(lat, lon, guardado, 0);
+  } else if (d.cid != null) {
+    try {
+      const p = await ubicarPorAntena(d);
+      // Si mientras tanto llegó otro dato o se dejó de buscar, no pintar
+      if (miTurno !== turno || !buscando) return;
+      if (p.error) $("estado").textContent = p.error;
+      else pintarPosicion(Number(p.lat), Number(p.lon), false, Number(p.radio) || 1000);
+    } catch (e) {
+      $("estado").textContent = e.message;
+    }
+  }
+}
+
+function pintarBoton() {
+  $("luz").textContent = sonando ? "Apagar luz y sonido" : "Prender luz y sonido";
+  $("luz").classList.toggle("on", sonando);
+}
+
+function conectar() {
+  const username = $("usuario").value.trim(), password = $("pass").value;
+  if (!username || !password) {
+    $("estado").textContent = "Escribe tu usuario y contraseña de EMQX.";
+    return;
+  }
+  if (cliente) cliente.end(true);
+  sonando = false; pintarBoton();
+  $("estado").textContent = "Conectando…";
+  cliente = mqtt.connect(BROKER, { username, password });
+  cliente.on("connect", () => {
+    try { localStorage.setItem("emqx", JSON.stringify({ username, password })); } catch {}
+    $("login").hidden = true;
+    $("salir").hidden = false;
+    $("estado").textContent = "Collar conectado.";
+    if (buscando) cliente.subscribe(TEMA_DATOS);
+  });
+  cliente.on("error", e => {
+    if ([4, 5, 134, 135].includes(e.code)) {
+      cliente.end(true);
+      $("login").hidden = false;
+      $("estado").textContent = "EMQX rechazó el usuario o la contraseña.";
+    }
+  });
+  cliente.on("message", (tema, msg, paquete) => {
+    if (!buscando) return;
+    try {
+      const datos = JSON.parse(msg.toString());
+      $("estado").textContent = "Recibiendo datos del collar.";
+      mostrar(datos, paquete.retain);
+    } catch {
+      $("estado").textContent = "Llegó un dato con formato incorrecto.";
+    }
+  });
+  cliente.on("close", () => {
+    if (!cliente.disconnecting) $("estado").textContent = "Sin conexión. Reintentando…";
+  });
+}
+
+$("conectar").onclick = conectar;
+$("luz").onclick = () => {
+  if (!cliente || !cliente.connected) {
+    $("estado").textContent = "Sin conexión con EMQX: la orden no se envió.";
+    return;
+  }
+  sonando = !sonando;
+  cliente.publish(TEMA_ORDEN, sonando ? "ON" : "OFF", { qos: 1 });
+  pintarBoton();
+};
+$("buscar").onclick = () => {
+  buscando = !buscando;
+  turno++;
+  quitarCirculo();
+  $("buscar").textContent = buscando ? "Dejar de buscar" : "🔍 Buscar";
+  $("tranqui").hidden = buscando;
+  $("zona").hidden = !buscando;
+  $("luz").disabled = !buscando;
+  $("cargando").hidden = false;
+  $("ir").hidden = true;
+  document.querySelectorAll(".info").forEach(e => e.hidden = true);
+  perro.remove();
+  ultimoPunto = null; ultimaBusqueda = 0;
+  ["lugar", "hora", "coords"].forEach(k => $(k).textContent = "");
+  const conectado = cliente && cliente.connected;
+  if (buscando) {
+    mapa.invalidateSize();
+    if (conectado) cliente.subscribe(TEMA_DATOS);
+    else $("estado").textContent = "Falta conectar el collar (abajo).";
+  } else {
+    if (conectado) {
+      cliente.unsubscribe(TEMA_DATOS);
+      if (sonando) cliente.publish(TEMA_ORDEN, "OFF", { qos: 1 });
+    }
+    sonando = false; pintarBoton();
+  }
+};
+$("salir").onclick = () => {
+  try { localStorage.removeItem("emqx"); } catch {}
+  location.reload();
+};
+try {
+  const g = JSON.parse(localStorage.getItem("emqx"));
+  if (g) { $("usuario").value = g.username; $("pass").value = g.password; conectar(); }
+} catch {}
+</script>
+</body>
+</html>
